@@ -1,0 +1,1206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>魔法点读机 & 笔顺字帖生成器综合版</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;700&display=swap" rel="stylesheet">
+    
+    <script src="https://cdn.jsdelivr.net/npm/pinyin-pro@3.19.4/dist/index.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.5/dist/hanzi-writer.min.js"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/cnchar@3.2.5/cnchar.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/cnchar-radical@3.2.5/cnchar.radical.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/cnchar-stroke@3.2.5/cnchar.stroke.min.js"></script>
+
+    <style>
+        * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        body { margin: 0; padding: 0; background-color: #f8fafc; -webkit-tap-highlight-color: transparent; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+
+        :root { --a4-width: 210mm; --a4-height: 297mm; }
+        .kaiti { font-family: "KaiTi", "楷体", "STKaiti", "华文楷体", serif; }
+        .font-sans-pinyin { font-family: "Arial", "Helvetica", sans-serif; line-height: 1; }
+        .a4-page { 
+            width: 210mm; height: 297mm; padding: 12mm 10mm; margin: 15px auto;
+            background: white; box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            position: relative; overflow: hidden; display: flex; flex-direction: column; flex-shrink: 0;
+        }
+        @media print {
+            .no-print { display: none !important; }
+            html, body, #root, .main-wrapper, .app-root-container, .app-content-wrapper { 
+                background: white !important; height: auto !important; min-height: 0 !important;
+                overflow: visible !important; position: static !important; margin: 0 !important; padding: 0 !important; display: block !important;
+            }
+            .print-preview-overlay {
+                position: absolute !important; top: 0 !important; left: 0 !important; width: 100% !important;
+                height: auto !important; background: white !important; overflow: visible !important;
+                padding: 0 !important; display: block !important; z-index: auto !important;
+            }
+            .pages-container { display: block !important; height: auto !important; overflow: visible !important; }
+            .a4-page { 
+                margin: 0 !important; box-shadow: none !important; display: block !important; border: none !important;
+                width: 210mm !important; height: 297mm !important; page-break-after: always !important; 
+                break-after: page !important; page-break-inside: avoid !important; break-inside: avoid !important;
+                position: relative !important;
+            }
+            @page { size: A4; margin: 0; }
+        }
+        .grid-cell { 
+            box-sizing: border-box; overflow: hidden !important; display: flex !important; 
+            align-items: center !important; justify-content: center !important; position: relative !important;
+            border-right: 1px solid transparent; border-bottom: 1px solid transparent;
+        }
+        .print-preview-overlay {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: #475569;
+            z-index: 99999; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 0;
+        }
+        @keyframes pulse-green { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+        .anim-generating { animation: pulse-green 1.5s infinite; }
+
+        .noto-sans { font-family: 'Noto Sans SC', sans-serif; }
+        .vocab-item { transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275); cursor: pointer; }
+        .vocab-item:hover { transform: scale(1.05); }
+        .vocab-item:active { transform: scale(0.95); }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .copybook-grid {
+            background-color: #fff;
+            background-image: linear-gradient(rgba(239, 68, 68, 0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(239, 68, 68, 0.1) 1px, transparent 1px);
+            background-size: 50% 50%, 50% 50%; border: 2px solid #ef4444; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; position: relative; aspect-ratio: 1 / 1; width: 100%; margin: 0 auto;
+        }
+        .copybook-grid::after {
+            content: ''; position: absolute; inset: 0;
+            background-image: linear-gradient(rgba(239, 68, 68, 0.2) 2px, transparent 2px), linear-gradient(90deg, rgba(239, 68, 68, 0.2) 2px, transparent 2px);
+            background-size: 100% 100%, 100% 100%; pointer-events: none;
+        }
+        .pulse-ring { animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 0.5; } 50% { transform: scale(1.3); opacity: 0; } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel" data-presets="env,react">
+        const { useState, useEffect, useRef } = React;
+
+        const IconPrinter = ({ size = 16 }) => (
+            <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+        );
+        const IconFileText = ({ size = 14 }) => (
+            <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>
+        );
+        const IconChevronLeft = ({ size = 18 }) => (
+            <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        );
+
+        const ZitieApp = ({ initialText, onTextChange }) => {
+            const [text, setText] = useState(initialText || '当空照笑说为什么');
+            const [pageTitle, setPageTitle] = useState('生字练习字帖');
+            const [mode, setMode] = useState('vocabPractice'); 
+            const [gridType, setGridType] = useState('tianzi');
+            const [gridColor, setGridColor] = useState('#10b981'); 
+            const [textColor, setTextColor] = useState('#111827');
+            const [traceColor, setTraceColor] = useState('#d1d5db');
+            const [traceOpacity, setTraceOpacity] = useState(0.2);
+            const [columns, setColumns] = useState(16); 
+            const [traceRows, setTraceRows] = useState(0); 
+            const [showHeader, setShowHeader] = useState(false);
+            const [showPinyin, setShowPinyin] = useState(false);
+            const [isExporting, setIsExporting] = useState(false);
+            const [isSystemPrintMode, setIsSystemPrintMode] = useState(false);
+            const [pages, setPages] = useState([]);
+            const [charData, setCharData] = useState({});
+            const [toastMessage, setToastMessage] = useState('');
+            const fileInputRef = useRef(null);
+            const printAreaRef = useRef(null);
+
+            const showToast = (msg) => {
+                setToastMessage(msg);
+                setTimeout(() => setToastMessage(''), 3000);
+            };
+
+            useEffect(() => {
+                if (initialText) {
+                    setText(initialText);
+                }
+            }, [initialText]);
+
+            const handleTextChangeInternal = (newText) => {
+                setText(newText);
+                if (onTextChange) {
+                    onTextChange(newText);
+                }
+            };
+
+            useEffect(() => {
+                const chars = Array.from(new Set(text.replace(/[\s，。！？、；：“”巍、；：“”‘’（）《》【】]/g, '').split('')));
+                chars.forEach(async (char) => {
+                    if (charData[char]) return;
+                    try {
+                        const res = await fetch(`https://cdn.jsdelivr.net/npm/hanzi-writer-data@2.0.1/${char}.json`);
+                        const data = await res.json();
+                        setCharData(prev => ({ ...prev, [char]: { strokes: data.strokes } }));
+                    } catch (e) {
+                        setCharData(prev => ({ ...prev, [char]: { strokes: [] } }));
+                    }
+                });
+            }, [text]);
+
+            const getPinyin = (char) => {
+                if (!window.pinyinPro || !char.trim() || /[，。！？、；：“”‘’（）《》【】]/g.test(char)) return '';
+                return window.pinyinPro.pinyin(char, { toneType: 'symbol', type: 'array' })[0] || '';
+            };
+
+            useEffect(() => {
+                const generate = () => {
+                    let allBlocks = [];
+                    const cols = Math.max(1, columns || 1);
+                    const createRow = (hasPinyin, cellsData) => ({
+                        hasPinyin, cells: Array(cols).fill(0).map((_, i) => cellsData[i] || { char: '', pinyin: '', charMode: 'none', zuci: null })
+                    });
+                    const rawChars = text.replace(/[\s]/g, '').split('');
+
+                    if (mode === 'vocabPractice') {
+                        rawChars.forEach(char => {
+                            let block = []; 
+                            // 第一行：实心字
+                            const row1 = [];
+                            row1.push({ char, pinyin: getPinyin(char), charMode: 'solid' }); 
+                            while (row1.length < cols) row1.push({ char, pinyin: getPinyin(char), charMode: 'trace' });
+                            block.push(createRow(showPinyin, row1));
+                            
+                            // 后续行：描红行 (数量等于 traceRows)
+                            for (let t = 0; t < traceRows; t++) {
+                                const rowTrace = Array(cols).fill(0).map(() => ({ char, pinyin: getPinyin(char), charMode: 'trace' }));
+                                block.push(createRow(showPinyin, rowTrace));
+                            }
+                            allBlocks.push(block);
+                        });
+                    } else if (mode === 'bishun') {
+                        const uniqueChars = Array.from(new Set(rawChars));
+                        for (let i = 0; i < uniqueChars.length; i += 2) {
+                            let block = []; const c1 = uniqueChars[i], c2 = uniqueChars[i+1];
+                            block.push({ isBishunHeader: true, chars: [{ char: c1, pinyin: getPinyin(c1) }, c2 ? { char: c2, pinyin: getPinyin(c2) } : null] });
+                            const leftCols = Math.ceil(cols/2);
+                            const makeHalf = (char, isBlank = false) => Array(leftCols).fill(0).map((_, j) => {
+                                const isZuciLeft = j === leftCols - 2;
+                                const isZuciRight = j === leftCols - 1;
+                                let charMode = 'none';
+                                if (!isBlank) charMode = j < 1 ? 'solid' : (j < 5 ? 'trace' : 'none');
+                                if (isZuciLeft || isZuciRight) charMode = 'none';
+                                return { char: isBlank ? '' : (char || ''), charMode: charMode, zuci: char ? (isZuciLeft ? 'left' : (isZuciRight ? 'right' : null)) : null };
+                            });
+                            block.push(createRow(false, [...makeHalf(c1, false), ...makeHalf(c2, false)]));
+                            allBlocks.push(block);
+                        }
+                    }
+
+                    const PAGE_HEIGHT = 250 - (showHeader ? 15 : 0) - (pageTitle ? 12 : 0);
+                    const cellW = 190 / cols;
+                    const charH = cellW, pyH = cellW * 0.45, headH = cellW * 0.6;
+                    const newPages = []; let curPage = []; let curH = 0;
+
+                    allBlocks.forEach(block => {
+                        let bH = 0;
+                        block.forEach(r => { bH += (r.isBishunHeader ? headH : (r.hasPinyin ? pyH : 0) + charH); });
+                        if (curH + bH <= PAGE_HEIGHT) { curPage.push(...block); curH += bH; }
+                        else { if(curPage.length) newPages.push(curPage); curPage = [...block]; curH = bH; }
+                    });
+                    if (curPage.length) newPages.push(curPage);
+                    setPages(newPages);
+                };
+                generate();
+            }, [text, mode, columns, traceRows, showHeader, showPinyin, charData, pageTitle]);
+
+            const handleExportPDF = async () => {
+                if (isExporting) return;
+                setIsExporting(true);
+                try {
+                    if (!window.html2pdf) {
+                        const script = document.createElement('script');
+                        script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+                        script.async = true;
+                        await new Promise((resolve) => {
+                            script.onload = resolve;
+                            document.body.appendChild(script);
+                        });
+                    }
+                    const element = printAreaRef.current;
+                    const opt = {
+                        margin: 0, filename: `${pageTitle || '字帖'}.pdf`, image: { type: 'jpeg', quality: 0.98 },
+                        html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+                    };
+                    await html2pdf().set(opt).from(element).save();
+                } catch (error) { 
+                    showToast("导出失败，请检查网络后再试"); 
+                } finally { 
+                    setIsExporting(false); 
+                }
+            };
+
+            const handleFileUpload = (e) => {
+                const file = e.target.files[0]; if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    let c = ev.target.result.replace(/我的生字本历史记录/g, '').replace(/【.*?】/g, '').replace(/^\s*[\r\n]/gm, '').trim();
+                    handleTextChangeInternal(c);
+                };
+                reader.readAsText(file, 'UTF-8');
+            };
+
+            const GridBg = ({ type, color }) => (
+                <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-40" style={{ color }}>
+                    <line x1="0" y1="50%" x2="100%" y2="50%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" />
+                    <line x1="50%" y1="0" x2="50%" y2="100%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" />
+                    {type === 'mizi' && <><line x1="0" y1="0" x2="100%" y2="100%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" /><line x1="100%" y1="0" x2="0" y2="100%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" /></>}
+                    {type === 'hui' && <rect x="25%" y="25%" width="50%" height="50%" fill="none" stroke="currentColor" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" />}
+                </svg>
+            );
+
+            const StrokeSvg = ({ strokes, step }) => (
+                <svg viewBox="0 0 1024 1024" width="85%" height="85%" className="relative z-10 overflow-hidden block mx-auto">
+                    <g transform="scale(1, -1) translate(0, -900)">
+                        {(strokes || []).slice(0, step + 1).map((path, idx) => (
+                            <path key={idx} d={path} fill={idx === step ? '#ef4444' : `rgba(0,0,0,${traceOpacity})`} />
+                        ))}
+                    </g>
+                </svg>
+            );
+
+            const safeCols = Math.max(1, columns || 1);
+
+            return (
+                <div className="flex h-screen w-full font-sans bg-slate-100 overflow-hidden main-wrapper text-slate-800">
+                    
+                    {toastMessage && (
+                        <div className="fixed top-5 left-1/2 -translate-x-1/2 bg-slate-800/95 text-white px-6 py-3 rounded-full text-sm font-bold shadow-2xl z-[999999] transition-all">
+                            {toastMessage}
+                        </div>
+                    )}
+
+                    {!isSystemPrintMode && (
+                        <div className="w-80 bg-white border-r shadow-2xl flex flex-col no-print shrink-0 z-50">
+                            <div className="p-5 border-b bg-green-50 text-green-700 font-bold text-xl flex items-center gap-2">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>
+                                规范笔顺字帖
+                            </div>
+                            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-sm text-slate-700 font-medium">
+                                <div className="space-y-1">
+                                    <span className="font-bold">页眉大标题</span>
+                                    <input className="w-full p-2 border border-slate-200 rounded text-xs outline-none focus:ring-1 focus:ring-green-500" value={pageTitle} onChange={e => setPageTitle(e.target.value)} />
+                                </div>
+                                <div className="space-y-1">
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-bold">内容编辑</span>
+                                        <button onClick={() => fileInputRef.current.click()} className="text-[10px] bg-blue-50 text-blue-600 px-2 py-1 rounded">导入TXT</button>
+                                    </div>
+                                    <textarea className="w-full h-24 p-2 border border-slate-200 rounded-lg resize-none focus:ring-1 focus:ring-green-500 outline-none font-mono text-xs" value={text} onChange={e => handleTextChangeInternal(e.target.value)} />
+                                    <input type="file" accept=".txt" ref={fileInputRef} className="hidden" onChange={handleFileUpload} />
+                                </div>
+
+                                <div className="space-y-2 pt-2 border-t text-xs">
+                                    <div className="flex justify-between items-center font-bold text-green-700"><span>模式: 双栏笔顺(带加粗拼音)</span><button onClick={()=>setMode('bishun')} className={`p-1 px-2 rounded ${mode==='bishun'?'bg-green-100':'bg-slate-100'}`}>切换</button></div>
+                                    <div className="flex justify-between items-center"><span>描红模式</span><button onClick={()=>setMode('vocabPractice')} className={`p-1 px-2 rounded ${mode==='vocabPractice'?'bg-green-100':'bg-slate-100'}`}>切换</button></div>
+                                </div>
+                                <div className="space-y-2 pt-2 border-t text-xs">
+                                    <div className="flex justify-between items-center"><span>每行格数</span><input type="number" className="w-12 border rounded text-center" value={columns} onChange={e => setColumns(Number(e.target.value))} /></div>
+                                    <div className="flex justify-between items-center"><span>描红行数</span><input type="number" className="w-12 border rounded text-center" value={traceRows} onChange={e => setTraceRows(Math.max(0, Number(e.target.value)))} /></div>
+                                    <div className="flex justify-between items-center"><span>描红深浅</span><input type="range" min="0.05" max="0.5" step="0.05" className="w-24 accent-green-600" value={traceOpacity} onChange={e => setTraceOpacity(Number(e.target.value))} /></div>
+                                    
+                                    <div className="flex justify-between items-center"><span>姓名日期页眉</span><input type="checkbox" className="accent-green-600" checked={showHeader} onChange={e => setShowHeader(e.target.checked)} /></div>
+                                    <div className="flex justify-between items-center"><span>网格颜色</span><input type="color" className="w-6 h-6 rounded-full border-none cursor-pointer" value={gridColor} onChange={e => setGridColor(e.target.value)} /></div>
+                                </div>
+                            </div>
+                            <div className="p-4 border-t space-y-2 bg-slate-50">
+                                <button onClick={() => setIsSystemPrintMode(true)} className="w-full py-3 bg-blue-600 text-white rounded-lg font-bold flex items-center justify-center gap-2 shadow-md hover:bg-blue-700 active:scale-95 transition-all">
+                                    <IconPrinter size={18}/> 系统多页打印模式
+                                </button>
+                                <button onClick={handleExportPDF} disabled={isExporting} className={`w-full py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-md transition-all ${isExporting ? 'bg-slate-400 text-white anim-generating' : 'bg-green-600 text-white hover:bg-green-700'}`}>
+                                    <IconFileText size={14}/> 一键导出 PDF
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    <div ref={printAreaRef} className={`flex-1 overflow-y-auto flex flex-col items-center gap-8 ${isSystemPrintMode ? 'print-preview-overlay' : 'p-8'}`}>
+                        {isSystemPrintMode && (
+                            <div className="fixed top-6 right-6 flex gap-4 z-[100001] no-print">
+                                <button onClick={() => setIsSystemPrintMode(false)} className="bg-white/90 text-slate-800 px-6 py-3 rounded-full font-bold shadow-2xl hover:bg-white flex items-center gap-2 border border-slate-200"><IconChevronLeft size={18}/> 返回编辑</button>
+                                <button onClick={() => window.print()} className="bg-blue-600 text-white px-10 py-3 rounded-full font-bold shadow-2xl hover:bg-blue-500 flex items-center gap-2 animate-bounce"><IconPrinter size={20}/> 确认打印多页</button>
+                            </div>
+                        )}
+                        <div className={`pages-container flex flex-col items-center w-full ${isSystemPrintMode ? 'p-0' : ''}`}>
+                            {pages.map((pRows, pIdx) => (
+                                <div key={pIdx} className="a4-page relative flex flex-col shrink-0">
+                                    {pageTitle && <div className="text-center text-3xl font-bold kaiti mb-4 tracking-[0.5em]" style={{ color: gridColor }}>{pageTitle}</div>}
+                                    {showHeader && (
+                                        <div className="flex justify-between items-end mb-4 px-2" style={{ color: gridColor }}>
+                                            <div className="text-2xl font-bold tracking-[0.2em] kaiti">姓名：<span className="inline-block border-b-2 border-current w-48" style={{ borderBottomStyle: 'dashed' }}></span></div>
+                                            <div className="text-xl font-bold tracking-[0.3em] flex gap-10 font-sans"><span>年</span><span>月</span><span>日</span></div>
+                                        </div>
+                                    )}
+                                    <div className="w-full flex flex-col" style={{ borderTop: `1.2px solid ${gridColor}`, borderLeft: `1.2px solid ${gridColor}` }}>
+                                        {pRows.map((row, rIdx) => {
+                                            const cellW_MM = 190 / safeCols;
+                                            const charH_MM = cellW_MM, headH_MM = cellW_MM * 0.6, pyH_MM = cellW_MM * 0.45;
+                                            if (row.isBishunHeader) {
+                                                return (
+                                                    <div key={rIdx} className="flex w-full overflow-hidden box-border" style={{ height: `${headH_MM}mm` }}>
+                                                        {row.chars.map((charObj, idx) => {
+                                                            const colSpan = (idx === 0 ? Math.ceil(safeCols/2) : (safeCols - Math.ceil(safeCols/2)));
+                                                            if (!charObj) return <div key={idx} className="grid-cell" style={{ width: `${cellW_MM * colSpan}mm`, height: `${headH_MM}mm`, borderRight: `1px solid ${gridColor}`, borderBottom: `1px solid ${gridColor}` }} />;
+                                                            const data = charData[charObj.char] || {};
+                                                            return (
+                                                                <div key={idx} className="grid-cell px-2 overflow-hidden box-border" style={{ width: `${cellW_MM * colSpan}mm`, height: `${headH_MM}mm`, borderRight: `1px solid ${gridColor}`, borderBottom: `1px solid ${gridColor}`, backgroundColor: `${gridColor}08` }}>
+                                                                    <div className="flex items-center w-full h-full overflow-hidden">
+                                                                        <span className="font-sans-pinyin text-[22px] font-bold text-center shrink-0" style={{ color: textColor, width: `${cellW_MM}mm` }}>{charObj.pinyin}</span>
+                                                                        <div className="flex items-center flex-1 overflow-hidden ml-2 h-full py-1">
+                                                                            {(data.strokes || []).map((s, step) => (<div key={step} className="shrink-0" style={{ width: `${headH_MM*0.75}mm`, height: `${headH_MM*0.75}mm`, marginRight: '1px' }}><StrokeSvg strokes={data.strokes} step={step} /></div>))}
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                );
+                                            }
+                                            return (
+                                                <div key={rIdx} className="flex w-full box-border" style={{ height: `${(row.hasPinyin ? pyH_MM : 0) + charH_MM}mm` }}>
+                                                    {row.cells.map((cell, cIdx) => (
+                                                        <div key={cIdx} className="grid-cell" style={{ width: `${cellW_MM}mm`, height: '100%', borderRight: cell.zuci === 'left' ? `1px dashed ${gridColor}` : `1px solid ${gridColor}`, borderBottom: `1px solid ${gridColor}` }}>
+                                                            {row.hasPinyin && (
+                                                                <div className="w-full relative flex items-center justify-center overflow-hidden shrink-0 box-border" style={{ height: `${pyH_MM}mm`, borderBottom: `1px solid ${gridColor}` }}>
+                                                                    <svg className="absolute inset-0 w-full h-full opacity-30" style={{ color: gridColor }} preserveAspectRatio="none"><line x1="0" y1="33%" x2="100%" y2="33%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="1,1" /><line x1="0" y1="66%" x2="100%" y2="66%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="1,1" /></svg>
+                                                                    <span className="relative z-10 font-bold font-sans-pinyin leading-none" style={{ fontSize: `${pyH_MM * 0.75}mm`, color: traceColor }}>{cell.pinyin}</span>
+                                                                </div>
+                                                            )}
+                                                            <div className="w-full relative flex items-center justify-center overflow-hidden flex-1 box-border">
+                                                                {(cell.zuci === 'left' || cell.zuci === 'right') && (
+                                                                    <div className="absolute inset-0 pointer-events-none z-0" style={{ backgroundColor: gridColor, opacity: 0.05 }}></div>
+                                                                )}
+
+                                                                <GridBg type={gridType} color={gridColor} />
+                                                                
+                                                                <span className="relative z-10 kaiti leading-none flex items-center justify-center overflow-hidden" 
+                                                                    style={{ 
+                                                                        fontSize: `${charH_MM * 0.82}mm`, 
+                                                                        color: cell.charMode === 'solid' ? textColor : (cell.charMode === 'trace' ? `rgba(0,0,0,${traceOpacity})` : 'transparent'), 
+                                                                        width: '100%', 
+                                                                        height: '100%'
+                                                                    }}>
+                                                                    {cell.char}
+                                                                </span>
+                                                                
+                                                                {cell.zuci === 'left' && <div className="absolute bottom-[6%] left-[12%] right-0 h-[8%] border-b-[1.5px] border-l-[1.5px] z-20 pointer-events-none" style={{ borderColor: gridColor, opacity: 0.7 }}></div>}
+                                                                {cell.zuci === 'right' && <div className="absolute bottom-[6%] left-0 right-[12%] h-[8%] border-b-[1.5px] border-r-[1.5px] z-20 pointer-events-none" style={{ borderColor: gridColor, opacity: 0.7 }}></div>}
+
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const getMagicPinyin = (text) => {
+            if (!text) return '';
+            try { return window.pinyinPro?.pinyin(text).toLowerCase() || ''; } catch(e) { return ''; }
+        };
+
+        const Icon = ({ name, className = "w-5 h-5" }) => {
+            const icons = {
+                loader: <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83" />,
+                trash: <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />,
+                mic: <React.Fragment><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></React.Fragment>,
+                book: <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />,
+                check: <polyline points="20 6 9 17 4 12" />,
+                x: <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />,
+                clipboard: <React.Fragment><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><rect x="8" y="2" width="8" height="4" rx="1" ry="1" /></React.Fragment>,
+                download: <React.Fragment><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></React.Fragment>,
+                elegantTrash: <React.Fragment>
+                    <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                    <line x1="10" y1="11" x2="10" y2="17" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+                    <line x1="14" y1="11" x2="14" y2="17" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+                </React.Fragment>,
+                speaker: <path d="M11 5 6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            };
+            return <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={className}>{icons[name] || null}</svg>;
+        };
+
+        const AnimatedHanzi = ({ char, size = 180 }) => {
+            const containerRef = useRef(null);
+            const writerRef = useRef(null);
+
+            useEffect(() => {
+                if (!containerRef.current || !window.HanziWriter || !char) return;
+                containerRef.current.innerHTML = ''; 
+                
+                if (/[^\u4e00-\u9fa5]/.test(char)) {
+                    containerRef.current.innerText = char;
+                    containerRef.current.className = "flex items-center justify-center font-black text-slate-700";
+                    containerRef.current.style.fontSize = `${size * 0.6}px`;
+                } else {
+                    const writer = window.HanziWriter.create(containerRef.current, char, {
+                        width: size, height: size, padding: 20, strokeColor: '#1e293b', 
+                        showOutline: true, outlineColor: '#e2e8f0', delayBetweenStrokes: 150,
+                        strokeAnimationSpeed: 1.5, delayBetweenLoops: 2000
+                    });
+                    writerRef.current = writer;
+                    writer.loopCharacterAnimation(); 
+                }
+            }, [char, size]);
+
+            return (
+                <div className="flex flex-col items-center justify-center bg-rose-50/20 p-4 rounded-3xl border border-rose-100 shadow-inner">
+                    <div ref={containerRef} style={{ width: size, height: size }} className="copybook-grid rounded-2xl relative overflow-hidden" />
+                    <div className="flex gap-2 mt-3">
+                        <button onClick={() => writerRef.current?.animateCharacter()} className="px-3 py-1 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg border border-slate-200 transition-all shadow-sm">重新演示</button>
+                        <button onClick={() => writerRef.current?.pauseAnimation()} className="px-3 py-1 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg border border-slate-200 transition-all shadow-sm">暂停</button>
+                    </div>
+                </div>
+            );
+        };
+
+        const MagicReaderApp = ({ onImportToZitie }) => {
+            const [activeTab, setActiveTab] = useState('ocr'); 
+            const [inputText, setInputText] = useState('床前明月光，疑是地上霜。举头望明月，低头思故乡。');
+            const [parsedWords, setParsedWords] = useState([]);
+            
+            const [currentBatch, setCurrentBatch] = useState(() => {
+                try { return JSON.parse(localStorage.getItem('current_vocab_batch') || '[]'); } catch(e) { return []; }
+            });
+            const [masteredBatch, setMasteredBatch] = useState(() => {
+                try { return JSON.parse(localStorage.getItem('mastered_vocab_batch') || '[]'); } catch(e) { return []; }
+            });
+
+            const [history, setHistory] = useState([]);
+            const [toastMessage, setToastMessage] = useState('');
+            
+            const [voiceText, setVoiceText] = useState('');
+            const [isListening, setIsListening] = useState(false);
+            const [inputValue, setInputValue] = useState(''); 
+            const [isVocabExpanded, setIsVocabExpanded] = useState(false);
+
+            const [selectedChar, setSelectedChar] = useState(null);
+            
+            const [isDictating, setIsDictating] = useState(false);
+            const [dictationIndex, setDictationIndex] = useState(0);
+            const [dictationRepeat, setDictationRepeat] = useState(2); 
+            const [dictationAnswerVisible, setDictationAnswerVisible] = useState(false);
+
+            const [showPasteModal, setShowPasteModal] = useState(false);
+            const [pasteText, setPasteText] = useState('');
+
+            const [showClearMasteredConfirm, setShowClearConfirm] = useState(false);
+
+            const fileInputRef = useRef(null);
+            const recognitionRef = useRef(null);
+
+            const showToast = (msg) => {
+                setToastMessage(msg);
+                setTimeout(() => setToastMessage(''), 3000);
+            };
+
+            useEffect(() => {
+                localStorage.setItem('current_vocab_batch', JSON.stringify(currentBatch));
+            }, [currentBatch]);
+
+            useEffect(() => {
+                localStorage.setItem('mastered_vocab_batch', JSON.stringify(masteredBatch));
+            }, [masteredBatch]);
+
+            const generateCardsFromText = (rawText) => {
+                if (!rawText.trim()) {
+                    showToast("请输入或粘贴一些文字哦！");
+                    return;
+                }
+                const lines = rawText.split('\n').filter(l => l.trim());
+                const structured = lines.map((l, li) => {
+                    return l.split('').map((c, ci) => ({
+                        text: c,
+                        id: `c-${li}-${ci}-${Math.random()}`
+                    }));
+                });
+                setParsedWords(structured);
+                showToast("魔法认读卡片生成成功！");
+            };
+
+            useEffect(() => {
+                generateCardsFromText(inputText);
+            }, []);
+
+            const speakText = (t, id = null) => {
+                window.speechSynthesis.cancel();
+                const u = new SpeechSynthesisUtterance(t);
+                u.lang = 'zh-CN'; u.rate = 0.7;
+                window.speechSynthesis.speak(u);
+            };
+
+            const speakDictationWord = async (word) => {
+                window.speechSynthesis.cancel();
+                for (let i = 0; i < dictationRepeat; i++) {
+                    const u = new SpeechSynthesisUtterance(word);
+                    u.lang = 'zh-CN'; u.rate = 0.65;
+                    window.speechSynthesis.speak(u);
+                    if (i < dictationRepeat - 1) {
+                        await new Promise(res => setTimeout(res, 1800));
+                    }
+                }
+            };
+
+            const handleAddToVocab = (char) => {
+                if (/[^\u4e00-\u9fa5]/.test(char)) return; 
+                if (masteredBatch.includes(char)) {
+                    setMasteredBatch(prev => prev.filter(w => w !== char));
+                }
+                setCurrentBatch(prev => {
+                    if (prev.includes(char)) return prev;
+                    return [...prev, char];
+                });
+                showToast(`已成功将生字 “${char}” 加入生字本`);
+            };
+
+            const handleMasterCharacter = (char) => {
+                setCurrentBatch(prev => prev.filter(w => w !== char));
+                setMasteredBatch(prev => {
+                    if (prev.includes(char)) return prev;
+                    return [...prev, char];
+                });
+                showToast(`生字 “${char}” 已标记为掌握并归档`);
+            };
+
+            const handleMoveBackToVocab = (char) => {
+                setMasteredBatch(prev => prev.filter(w => w !== char));
+                setCurrentBatch(prev => {
+                    if (prev.includes(char)) return prev;
+                    return [...prev, char];
+                });
+                showToast(`已将 “${char}” 移回生字本进行巩固`);
+            };
+
+            const handlePasteTextToVocab = (rawText) => {
+                const chineseOnly = rawText.replace(/[^\u4e00-\u9fa5]/g, '');
+                const uniqueChars = Array.from(new Set(chineseOnly.split('')));
+                setCurrentBatch(prev => {
+                    const merged = [...prev, ...uniqueChars];
+                    return Array.from(new Set(merged));
+                });
+                setShowPasteModal(false);
+                showToast(`成功批量导入 ${uniqueChars.length} 个汉字！`);
+            };
+
+            const archiveCurrentBatch = () => {
+                if (currentBatch.length === 0) return;
+                const now = new Date();
+                const timestamp = `${now.getMonth() + 1}月${now.getDate()}日 ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+                setHistory(prev => [{ id: Math.random().toString(36).substr(2, 9), time: timestamp, words: [...currentBatch] }, ...prev]);
+                setCurrentBatch([]);
+                showToast("已成功存入历史");
+            };
+
+            const exportToTxt = () => {
+                let content = "我的生字本历史记录\n\n";
+                history.forEach(b => { content += `【${b.time}】\n${b.words.join(" ")}\n\n`; });
+                const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" })); a.download = "我的生字本.txt"; a.click();
+            };
+
+            const exportMasteredToTxt = () => {
+                if (masteredBatch.length === 0) {
+                    showToast("还没有掌握任何生字哦！");
+                    return;
+                }
+                let content = `我已熟练掌握的生字记录 (${masteredBatch.length}个字)\n\n`;
+                content += masteredBatch.join(" ");
+                const a = document.createElement('a'); 
+                a.href = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" })); 
+                a.download = "我已掌握的生字本.txt"; 
+                a.click();
+                showToast("导出已掌握生字成功！");
+            };
+
+            const exportToExcel = () => {
+                let csv = "\uFEFF分类日期,生字,拼音\n";
+                history.forEach(b => { b.words.forEach(w => { csv += `${b.time},${w},${getMagicPinyin(w)}\n`; }); });
+                const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = "我的生字本.csv"; a.click();
+            };
+
+            const handleManualInput = () => {
+                const cleanText = inputValue.replace(/[^\u4e00-\u9fa5]/g, '');
+                if (cleanText) { setVoiceText(cleanText); speakText(cleanText); }
+                setInputValue('');
+            };
+
+            const handleZitieExportTrigger = () => {
+                if (currentBatch.length === 0) return;
+                if (onImportToZitie) {
+                    onImportToZitie(currentBatch.join(''));
+                }
+            };
+
+            const getCharDetails = (char) => {
+                if (!char) return { radical: '未知', strokeCount: '未知' };
+                let radical = '未知';
+                let strokeCount = '未知';
+                
+                try {
+                    if (window.cnchar?.radical) {
+                        const radResult = window.cnchar.radical(char);
+                        if (typeof radResult === 'string') {
+                            radical = radResult;
+                        } else if (Array.isArray(radResult)) {
+                            const first = radResult[0];
+                            if (first) {
+                                radical = typeof first === 'string' ? first : (first.radical || '未知');
+                            }
+                        } else if (radResult && typeof radResult === 'object') {
+                            radical = radResult.radical || '未知';
+                        }
+                    }
+                } catch (e) {
+                    console.error("部首获取失败: ", e);
+                }
+
+                try {
+                    if (window.cnchar?.stroke) {
+                        const strokeResult = window.cnchar.stroke(char);
+                        if (typeof strokeResult === 'number' || typeof strokeResult === 'string') {
+                            strokeCount = strokeResult;
+                        } else if (Array.isArray(strokeResult)) {
+                            strokeCount = strokeResult[0] || '未知';
+                        } else if (strokeResult && typeof strokeResult === 'object') {
+                            strokeCount = strokeResult.strokeCount || '未知';
+                        }
+                    }
+                } catch (e) {
+                    console.error("笔画数获取失败: ", e);
+                }
+
+                return { radical, strokeCount };
+            };
+
+            const startDictation = () => {
+                if (currentBatch.length === 0) {
+                    showToast("生字本还是空的，快去添加几个生字吧！");
+                    return;
+                }
+                setDictationIndex(0);
+                setIsDictating(true);
+                setDictationAnswerVisible(false);
+                setTimeout(() => speakDictationWord(currentBatch[0]), 500);
+            };
+
+            const handleTxtImport = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    const txtContent = ev.target.result;
+                    setInputText(txtContent);
+                    generateCardsFromText(txtContent);
+                };
+                reader.readAsText(file, 'UTF-8');
+                e.target.value = '';
+            };
+
+            return (
+                <div className="max-w-screen-2xl mx-auto space-y-4 flex flex-col min-h-[90vh] pb-20">
+                    {toastMessage && (
+                        <div className="fixed top-5 left-1/2 -translate-x-1/2 bg-slate-800/95 text-white px-6 py-3 rounded-full text-sm font-bold shadow-2xl z-[999999] transition-all">
+                            {toastMessage}
+                        </div>
+                    )}
+
+                    <header className="bg-white rounded-2xl px-6 py-4 shadow-sm border border-sky-100 flex justify-between items-center shrink-0">
+                        <div className="flex items-center gap-3">
+                            <div className="bg-sky-500 p-2 rounded-xl text-white font-bold italic shadow-md">✨</div>
+                            <h1 className="text-2xl font-bold text-slate-800 tracking-tight">魔法点读机</h1>
+                        </div>
+                        <div className="flex bg-slate-100 p-1.5 rounded-2xl">
+                            <button onClick={() => { setActiveTab('ocr'); setIsDictating(false); }} className={`px-6 py-2 rounded-xl font-bold transition-all ${activeTab === 'ocr' ? 'bg-white text-sky-600 shadow-sm' : 'text-slate-500'}`}>一键课文认读</button>
+                            <button onClick={() => { setActiveTab('voice'); setIsDictating(false); }} className={`px-6 py-2 rounded-xl font-bold transition-all ${activeTab === 'voice' ? 'bg-white text-sky-600 shadow-sm' : 'text-slate-500'}`}>语音大字帖</button>
+                        </div>
+                        <div className="w-10"></div>
+                    </header>
+
+                    <section className="bg-white rounded-2xl p-4 shadow-sm border border-sky-100 flex flex-col gap-4 shrink-0 relative z-10">
+                        <div className="flex flex-wrap items-center justify-between gap-4 pb-2 border-b border-slate-100">
+                            <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-2 text-sky-600 font-bold shrink-0 px-1">
+                                    <Icon name="book" className="w-5 h-5" />
+                                    <span className="text-base">我的生字本 ({currentBatch.length})</span>
+                                </div>
+                            </div>
+                            
+                            <div className="flex flex-wrap items-center gap-2">
+                                <button onClick={() => setShowPasteModal(true)} className="text-xs px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-bold transition-all shadow-sm flex items-center gap-1">
+                                    <Icon name="clipboard" className="w-3 h-3" /> 粘贴批量加字
+                                </button>
+                                
+                                {currentBatch.length > 0 && (
+                                    <button onClick={startDictation} className="text-xs px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold transition-all shadow-sm flex items-center gap-1">
+                                        📢 听写测试
+                                    </button>
+                                )}
+
+                                {currentBatch.length > 0 && (
+                                    <button onClick={() => handleZitieExportTrigger()} className="text-xs px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg font-bold transition-all shadow-sm flex items-center gap-1">
+                                        📝 导入笔顺字帖
+                                    </button>
+                                )}
+
+                                {currentBatch.length > 0 && <button onClick={archiveCurrentBatch} className="text-xs px-3 py-1.5 bg-sky-50 text-sky-600 rounded-lg font-bold hover:bg-sky-100 transition-all">存入历史</button>}
+                                {history.length > 0 && (
+                                    <div className="flex gap-2">
+                                        <button onClick={exportToTxt} className="px-3 py-1.5 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 transition-colors text-xs font-bold shadow-sm">导出 TXT</button>
+                                        <button onClick={exportToExcel} className="px-3 py-1.5 bg-green-50 text-green-600 rounded-lg hover:bg-green-100 transition-colors text-xs font-bold shadow-sm">导出 Excel</button>
+                                    </div>
+                                )}
+                                <button onClick={() => setCurrentBatch([])} title="清空当前生字" className="p-2 text-slate-300 hover:text-red-400 bg-slate-50 hover:bg-red-50 rounded-xl transition-all"><Icon name="trash" className="w-4 h-4" /></button>
+                            </div>
+                        </div>
+
+                        {isDictating && (
+                            <div className="bg-indigo-50 border border-indigo-100 p-4 rounded-xl flex flex-col md:flex-row items-center justify-between gap-4 animate-fade-in">
+                                <div className="flex items-center gap-3">
+                                    <span className="flex h-3 w-3 relative">
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+                                        <span className="relative inline-flex rounded-full h-3 w-3 bg-indigo-500"></span>
+                                    </span>
+                                    <div className="text-indigo-900 font-bold text-sm">
+                                        智能听写中 (第 {dictationIndex + 1}/{currentBatch.length} 个):
+                                    </div>
+                                    <div className="flex items-center gap-1 bg-white rounded-lg px-2 py-0.5 border text-xs text-indigo-700">
+                                        重复:
+                                        <select 
+                                            value={dictationRepeat} 
+                                            onChange={(e) => setDictationRepeat(Number(e.target.value))}
+                                            className="bg-transparent font-bold outline-none cursor-pointer"
+                                        >
+                                            <option value="1">1遍</option>
+                                            <option value="2">2遍</option>
+                                            <option value="3">3遍</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-4">
+                                    {dictationAnswerVisible ? (
+                                        <div className="bg-white px-4 py-1.5 rounded-xl border border-indigo-200 shadow-sm flex items-center gap-2">
+                                            <span className="text-slate-400 text-xs">答案:</span>
+                                            <span className="text-xl font-bold text-indigo-600">{currentBatch[dictationIndex]}</span>
+                                            <span className="text-xs text-rose-500">({getMagicPinyin(currentBatch[dictationIndex])})</span>
+                                        </div>
+                                    ) : (
+                                        <button onClick={() => setDictationAnswerVisible(true)} className="text-xs bg-indigo-100 hover:bg-indigo-200 text-indigo-700 px-3 py-1.5 rounded-lg font-bold">查看正确答案</button>
+                                    )}
+
+                                    <div className="flex gap-2">
+                                        <button 
+                                            onClick={() => speakDictationWord(currentBatch[dictationIndex])} 
+                                            className="p-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm"
+                                            title="再次播音"
+                                        >
+                                            <Icon name="speaker" className="w-4 h-4" />
+                                        </button>
+                                        <button 
+                                            onClick={() => {
+                                                if (dictationIndex < currentBatch.length - 1) {
+                                                    const nextIdx = dictationIndex + 1;
+                                                    setDictationIndex(nextIdx);
+                                                    setDictationAnswerVisible(false);
+                                                    speakDictationWord(currentBatch[nextIdx]);
+                                                } else {
+                                                    showToast("全部生字听写完成！真棒！");
+                                                    setIsDictating(false);
+                                                }
+                                            }}
+                                            className="text-xs px-4 py-2 bg-slate-800 text-white rounded-lg font-bold hover:bg-slate-700"
+                                        >
+                                            {dictationIndex === currentBatch.length - 1 ? "完成听写" : "下一个"}
+                                        </button>
+                                        <button onClick={() => setIsDictating(false)} className="text-xs px-3 py-2 bg-rose-50 text-rose-600 rounded-lg font-bold hover:bg-rose-100">退出听写</button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className={`flex gap-2.5 py-1 min-w-0 w-full overflow-x-auto no-scrollbar items-center ${isVocabExpanded ? 'flex-wrap' : ''}`}>
+                            {currentBatch.length === 0 ? (
+                                <span className="text-slate-300 text-xs italic pl-2 py-2">点读或录入的字会自动展示在这里...</span>
+                            ) : (
+                                currentBatch.map((t, i) => (
+                                    <div key={i} className="relative group shrink-0 mr-1.5 mb-1.5">
+                                        <button 
+                                            onClick={() => setSelectedChar(t)} 
+                                            className="vocab-item bg-orange-50/50 hover:bg-orange-50 w-16 h-20 rounded-2xl flex flex-col items-center justify-end pb-3 border border-orange-100 shadow-sm text-orange-600 transition-all hover:border-orange-200 relative overflow-hidden"
+                                        >
+                                            <span className="text-3xl font-black leading-none">{t}</span>
+                                        </button>
+                                        
+                                        <button 
+                                            onClick={(e) => { e.stopPropagation(); handleMasterCharacter(t); }} 
+                                            className="absolute -top-1.5 -right-1.5 bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-full p-1.5 shadow-md cursor-pointer transition-all opacity-0 invisible group-hover:opacity-100 group-hover:visible z-10 hover:scale-110"
+                                            title="已掌握，移入掌握归档"
+                                        >
+                                            <Icon name="elegantTrash" className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+
+                        {masteredBatch.length > 0 && (
+                            <div className="bg-emerald-50/40 border border-emerald-100 rounded-2xl p-4 mt-2">
+                                <div className="flex justify-between items-center mb-3">
+                                    <div className="flex items-center gap-2 text-emerald-600 font-bold text-sm">
+                                        <span>🎓 已掌握的汉字本领 (已掌握 {masteredBatch.length} 个汉字)</span>
+                                    </div>
+                                    <div className="flex gap-2">
+                                        <button 
+                                            onClick={exportMasteredToTxt} 
+                                            className="text-xs bg-emerald-100 hover:bg-emerald-200 text-emerald-700 px-3 py-1.5 rounded-lg font-bold transition-all shadow-sm"
+                                        >
+                                            导出已掌握生字.txt
+                                        </button>
+                                        <button 
+                                            onClick={() => setShowClearConfirm(true)} 
+                                            className="text-xs text-rose-500 hover:bg-rose-50 px-2 py-1.5 rounded-lg font-semibold transition-all"
+                                        >
+                                            清空掌握记录
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className="flex flex-wrap gap-2 max-h-24 overflow-y-auto no-scrollbar">
+                                    {masteredBatch.map((w, idx) => (
+                                        <div 
+                                            key={idx} 
+                                            onClick={() => handleMoveBackToVocab(w)}
+                                            className="bg-white text-emerald-700 px-3 py-1 rounded-xl text-sm font-extrabold border border-emerald-100 hover:bg-emerald-50 hover:text-emerald-800 transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
+                                            title="点击移回生字本"
+                                        >
+                                            {w}
+                                            <span className="text-[10px] text-emerald-400 font-normal">↩</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </section>
+
+                    <div className="flex-1 bg-white rounded-[32px] p-6 md:p-8 shadow-xl border border-sky-100 flex flex-col overflow-hidden min-h-[580px]">
+                        {activeTab === 'ocr' ? (
+                            <div className="flex-1 flex flex-col md:flex-row overflow-hidden gap-6">
+                                <div className="md:w-1/3 bg-slate-50 rounded-[28px] p-5 flex flex-col gap-4 border border-slate-200">
+                                    <div className="flex items-center justify-between">
+                                        <h3 className="font-bold text-slate-800 text-sm flex items-center gap-1.5">
+                                            <span>📚 粘贴课文段落</span>
+                                        </h3>
+                                        <div className="flex items-center gap-2">
+                                            <button 
+                                                onClick={() => fileInputRef.current.click()} 
+                                                className="text-xs text-sky-600 bg-sky-50 px-2 py-1 rounded-lg hover:bg-sky-100 transition-colors"
+                                            >
+                                                导入TXT
+                                            </button>
+                                            <button 
+                                                onClick={() => setInputText("")} 
+                                                className="text-xs text-slate-400 hover:text-red-500"
+                                            >
+                                                清空
+                                            </button>
+                                        </div>
+                                        <input type="file" ref={fileInputRef} accept=".txt" onChange={handleTxtImport} className="hidden" />
+                                    </div>
+                                    <textarea 
+                                        className="flex-1 w-full p-3 bg-white border border-slate-200 rounded-2xl resize-none focus:ring-2 focus:ring-sky-100 outline-none text-slate-700 text-sm leading-relaxed" 
+                                        value={inputText} 
+                                        onChange={e => setInputText(e.target.value)}
+                                        placeholder="在这里粘贴任意小朋友要认读的课文段落、课后词语或诗歌..."
+                                    />
+                                    <button 
+                                        onClick={() => generateCardsFromText(inputText)} 
+                                        className="w-full py-3.5 bg-sky-500 hover:bg-sky-600 text-white rounded-2xl font-black text-sm tracking-widest shadow-md transition-all active:scale-95"
+                                    >
+                                        生成魔法点读字卡
+                                    </button>
+                                </div>
+
+                                <div className="md:w-2/3 bg-white border border-sky-50 rounded-[32px] p-6 overflow-y-auto shadow-inner relative no-scrollbar flex flex-col">
+                                    {parsedWords.length === 0 ? (
+                                        <div className="h-full flex flex-col items-center justify-center text-slate-300 text-center gap-4 py-12">
+                                            <Icon name="book" className="w-16 h-16 opacity-20" />
+                                            <p className="font-bold text-slate-400 text-xl tracking-widest">魔法认读板</p>
+                                            <p className="text-xs opacity-80 mt-2">在左侧贴入内容，并点击生成按钮，这里会变成小朋友的点读板</p>
+                                        </div>
+                                    ) : (
+                                        <div className="flex flex-col h-full gap-6">
+                                            <div className="flex justify-between items-center bg-sky-50/50 p-3.5 rounded-2xl shrink-0 border border-sky-100">
+                                                <span className="text-sky-800 font-bold text-xs flex items-center gap-2">
+                                                    <div className="bg-sky-500 text-white rounded-full p-0.5"><Icon name="check" className="w-3.5 h-3.5"/></div>
+                                                    点读玩法：单点汉字播放音频发音，双击汉字加至上方生字本。
+                                                </span>
+                                            </div>
+                                            
+                                            <div className="flex flex-col gap-8 overflow-y-auto pb-6">
+                                                {parsedWords.map((line, li) => (
+                                                    <div key={li} className="flex flex-wrap gap-4 items-center">
+                                                        {line.map(c => {
+                                                            const isChinese = !/[^\u4e00-\u9fa5]/.test(c.text);
+                                                            return (
+                                                                <button 
+                                                                    key={c.id} 
+                                                                    onClick={() => {
+                                                                        speakText(c.text);
+                                                                        if (isChinese) setSelectedChar(c.text);
+                                                                    }} 
+                                                                    onDoubleClick={() => {
+                                                                        if (isChinese) handleAddToVocab(c.text);
+                                                                    }}
+                                                                    className={`vocab-item group relative bg-white flex flex-col items-center justify-end pb-3 rounded-2xl transition-all border ${
+                                                                        isChinese 
+                                                                        ? 'w-16 h-22 border-slate-150 hover:border-sky-300 shadow-sm' 
+                                                                        : 'w-10 h-10 border-transparent bg-slate-50'
+                                                                    }`}
+                                                                >
+                                                                    <span className={`${isChinese ? 'text-3.5xl font-black text-slate-700 mb-1' : 'text-lg font-bold text-slate-400'}`}>
+                                                                        {c.text}
+                                                                    </span>
+                                                                    
+                                                                    {isChinese && (
+                                                                        <div 
+                                                                            onClick={(e) => { e.stopPropagation(); handleAddToVocab(c.text); }}
+                                                                            className="absolute bottom-1 right-1 bg-sky-100 group-hover:scale-100 scale-0 rounded-md p-0.5 text-sky-600 hover:bg-sky-200 transition-all text-[8px] font-bold"
+                                                                            title="加入生字本"
+                                                                        >
+                                                                            +生字
+                                                                        </div>
+                                                                    )}
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="flex-1 flex flex-col items-center w-full p-2 overflow-y-auto no-scrollbar">
+                                <div className="flex-1 flex flex-wrap justify-center content-center gap-8 w-full py-4 min-h-[420px]">
+                                    {voiceText ? (
+                                        voiceText.split('').map((char, index) => (
+                                            <div key={`${char}-${index}`} className="flex flex-col items-center cursor-pointer active:scale-95 transition-transform group" onClick={() => { speakText(char); setSelectedChar(char); }}>
+                                                <div className="h-16 flex items-end mb-4">
+                                                    <div className="text-red-500 font-black text-5xl tracking-widest drop-shadow-sm opacity-100 transition-opacity">{getMagicPinyin(char)}</div>
+                                                </div>
+                                                <div className="copybook-grid shadow-lg rounded-[40px] w-full max-w-[420px] aspect-square relative overflow-hidden bg-white" style={{width: 'min(420px, 80vw)', height: 'min(420px, 80vw)'}}>
+                                                    <div className="absolute inset-0 flex items-center justify-center"><AnimatedHanzi char={char} size={280} /></div>
+                                                </div>
+                                            </div>
+                                        ))
+                                    ) : (
+                                        <div className="flex flex-col items-center group">
+                                            <div className="h-16 flex items-end mb-4"></div>
+                                            <div className="copybook-grid shadow-lg rounded-[40px] w-full max-w-[420px] aspect-square relative overflow-hidden bg-white" style={{width: 'min(420px, 80vw)', height: 'min(420px, 80vw)'}}>
+                                                <div className="absolute inset-0 flex items-center justify-center text-red-200/50 font-bold select-none leading-none pointer-events-none" style={{ fontSize: 'clamp(200px, 60vw, 360px)'}}>田</div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="flex flex-col items-center space-y-4 pt-10 pb-4 shrink-0">
+                                    <div className="relative">
+                                        {isListening && <div className="absolute inset-0 bg-red-400 rounded-full pulse-ring"></div>}
+                                        <button onClick={() => isListening ? recognitionRef.current?.stop() : recognitionRef.current?.start()} className={`relative z-10 w-20 h-20 rounded-full flex items-center justify-center shadow-xl transition-all active:scale-90 ${isListening ? 'bg-red-500 text-white' : 'bg-sky-500 text-white hover:bg-sky-600'}`}>
+                                            <Icon name="mic" className="w-10 h-10" />
+                                        </button>
+                                    </div>
+                                    <p className="text-slate-500 font-medium text-sm">{isListening ? "正在聆听，请说话..." : "点击麦克风，说出你想认的字"}</p>
+                                    <div className="w-full max-w-xs flex items-center gap-2 bg-slate-50 p-1.5 rounded-2xl border border-slate-200 focus-within:border-sky-300 focus-within:ring-2 focus-within:ring-sky-100 transition-all">
+                                        <input type="text" value={inputValue} onChange={(e) => setInputValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleManualInput(); }} placeholder="也可以手动打字..." className="flex-1 bg-transparent px-3 py-2 outline-none text-slate-700 placeholder-slate-400" />
+                                        <button onClick={handleManualInput} disabled={!inputValue.trim()} className="px-5 py-2 bg-sky-500 text-white rounded-xl font-bold hover:bg-sky-600 disabled:opacity-50 transition-all active:scale-95">写字</button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {selectedChar && (
+                        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in">
+                            <div className="bg-white rounded-[32px] p-6 shadow-2xl max-w-md w-full border border-rose-50">
+                                <div className="flex justify-between items-center mb-4">
+                                    <h3 className="text-xl font-black text-slate-800 flex items-center gap-2">
+                                        <span>📝 写字魔法卡</span>
+                                    </h3>
+                                    <button onClick={() => setSelectedChar(null)} className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100">
+                                        <Icon name="x" className="w-5 h-5" />
+                                    </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+                                    <AnimatedHanzi char={selectedChar} size={180} />
+
+                                    <div className="space-y-4">
+                                        <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                                            <span className="text-slate-400 text-xs block mb-0.5">读音与拼音</span>
+                                            <span className="text-2xl font-black text-red-500 tracking-wider">
+                                                {getMagicPinyin(selectedChar)}
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                                                <span className="text-slate-400 text-xs block mb-0.5">部首</span>
+                                                <span className="text-lg font-black text-slate-700">
+                                                    {getCharDetails(selectedChar)?.radical || '无'}
+                                                </span>
+                                            </div>
+                                            <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                                                <span className="text-slate-400 text-xs block mb-0.5">笔画数</span>
+                                                <span className="text-lg font-black text-slate-700">
+                                                    {getCharDetails(selectedChar)?.strokeCount || '未知'} 画
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <div className="pt-2">
+                                            <button 
+                                                onClick={() => speakText(selectedChar)} 
+                                                className="w-full py-2.5 bg-sky-500 hover:bg-sky-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-sm text-sm"
+                                            >
+                                                <Icon name="speaker" className="w-4 h-4" /> 听发音朗读
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <div className="mt-5 pt-4 border-t border-slate-100 flex gap-2">
+                                    <button 
+                                        onClick={() => { handleAddToVocab(selectedChar); setSelectedChar(null); }} 
+                                        className="flex-1 py-3 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl text-xs"
+                                    >
+                                        收藏到生字本
+                                    </button>
+                                    <button 
+                                        onClick={() => setSelectedChar(null)} 
+                                        className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-xl text-xs"
+                                    >
+                                        我知道了
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                    
+                    {showPasteModal && (
+                        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4">
+                            <div className="bg-white rounded-3xl p-6 shadow-2xl max-w-lg w-full">
+                                <h3 className="text-lg font-bold mb-3 text-slate-800 flex items-center gap-2">📋 粘贴文本批量加字</h3>
+                                <p className="text-xs text-slate-500 mb-4">可以直接粘贴大段文章，系统会自动提取其中所有的汉字加进生字本中。</p>
+                                <textarea
+                                    value={pasteText}
+                                    onChange={e => setPasteText(e.target.value)}
+                                    placeholder="在此粘贴或输入您的文本内容..."
+                                    className="w-full h-40 p-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-sky-400 font-medium text-sm resize-none"
+                                />
+                                <div className="flex justify-end gap-3 mt-4">
+                                    <button onClick={() => { setShowPasteModal(false); setPasteText(''); }} className="px-5 py-2.5 rounded-xl text-slate-500 font-bold hover:bg-slate-50">取消</button>
+                                    <button
+                                        onClick={() => {
+                                            handlePasteTextToVocab(pasteText);
+                                            setPasteText('');
+                                        }}
+                                        className="px-5 py-2.5 bg-sky-500 text-white rounded-xl font-bold hover:bg-sky-600 shadow-md"
+                                    >
+                                        确认导入生字
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {showClearMasteredConfirm && (
+                        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4">
+                            <div className="bg-white rounded-2xl p-6 shadow-2xl max-w-sm w-full">
+                                <h3 className="text-lg font-bold mb-3 text-slate-800">⚠️ 确认清空记录</h3>
+                                <p className="text-sm text-slate-500 mb-5">确定要清空已经掌握的所有汉字归档记录吗？数据清空后将不可找回哦。</p>
+                                <div className="flex justify-end gap-3">
+                                    <button onClick={() => setShowClearConfirm(false)} className="px-4 py-2 rounded-xl text-slate-500 hover:bg-slate-50 font-bold text-xs">取消</button>
+                                    <button
+                                        onClick={() => {
+                                            setMasteredBatch([]);
+                                            setShowClearConfirm(false);
+                                            showToast("已清空已掌握生字记录");
+                                        }}
+                                        className="px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded-xl font-bold text-xs"
+                                    >
+                                        确认清空
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [appMode, setAppMode] = useState('magic'); 
+            const [zitieText, setZitieText] = useState('当空照笑说为什么');
+
+            return (
+                <div className="w-full min-h-screen relative overflow-x-hidden app-root-container">
+                    
+                    <div className="fixed bottom-6 right-6 z-[999999] bg-white/90 backdrop-blur-md p-1.5 rounded-full shadow-2xl border border-slate-200 flex items-center gap-1 no-print">
+                        <button
+                            onClick={() => setAppMode('magic')}
+                            className={`px-5 py-2.5 rounded-full font-bold text-sm transition-all flex items-center gap-2 ${appMode === 'magic' ? 'bg-sky-500 text-white shadow-lg scale-105' : 'text-slate-500 hover:bg-slate-100'}`}
+                        >
+                            ✨ 魔法点读
+                        </button>
+                        <button
+                            onClick={() => setAppMode('zitie')}
+                            className={`px-5 py-2.5 rounded-full font-bold text-sm transition-all flex items-center gap-2 ${appMode === 'zitie' ? 'bg-green-500 text-white shadow-lg scale-105' : 'text-slate-500 hover:bg-slate-100'}`}
+                        >
+                            📝 笔顺字帖
+                        </button>
+                    </div>
+
+                    <div className="w-full h-full app-content-wrapper">
+                        {appMode === 'magic' && (
+                            <div className="noto-sans p-4 md:p-8 min-h-screen bg-[#f8fafc]">
+                                <MagicReaderApp onImportToZitie={(text) => {
+                                    setZitieText(text);
+                                    setAppMode('zitie');
+                                }} />
+                            </div>
+                        )}
+                        {appMode === 'zitie' && (
+                            <div className="font-sans">
+                                <ZitieApp initialText={zitieText} onTextChange={setZitieText} />
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
