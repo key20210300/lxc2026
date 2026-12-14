@@ -1,11 +1,3 @@
-已为你将完整的语音识别逻辑整合进代码中，你可以直接复制替换原有文件。
-
-主要修改点：
-
-1. 在 `MagicReaderApp` 中新增了浏览器语音识别（`SpeechRecognition` / `webkitSpeechRecognition`）的初始化 `useEffect`，绑定了中文识别、结果提取、自动朗读及各类异常提示。
-2. 优化了麦克风按钮的点击事件，当环境不支持、权限未开或连接失败时会通过顶部的 Toast 给出明确提示。
-
-```html
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1362,5 +1354,3 @@
     </script>
 </body>
 </html>
-
-```
