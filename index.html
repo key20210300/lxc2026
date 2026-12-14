@@ -1,3 +1,11 @@
+已为你将完整的语音识别逻辑整合进代码中，你可以直接复制替换原有文件。
+
+主要修改点：
+
+1. 在 `MagicReaderApp` 中新增了浏览器语音识别（`SpeechRecognition` / `webkitSpeechRecognition`）的初始化 `useEffect`，绑定了中文识别、结果提取、自动朗读及各类异常提示。
+2. 优化了麦克风按钮的点击事件，当环境不支持、权限未开或连接失败时会通过顶部的 Toast 给出明确提示。
+
+```html
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -261,7 +269,7 @@
                     <line x1="0" y1="50%" x2="100%" y2="50%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" />
                     <line x1="50%" y1="0" x2="50%" y2="100%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" />
                     {type === 'mizi' && <><line x1="0" y1="0" x2="100%" y2="100%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" /><line x1="100%" y1="0" x2="0" y2="100%" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" /></>}
-                    {type === 'hui' && <rect x="25%" y="25%" width="50%" height="50%" fill="none" stroke="currentColor" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" />}
+                    {type === 'hui' && <rect x="25%" y="25%" width="50%" height="50%" fill="none" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" />}
                 </svg>
             );
 
@@ -585,6 +593,57 @@
                 generateCardsFromText(inputText);
             }, []);
 
+            // 初始化语音识别引擎
+            useEffect(() => {
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                if (!SpeechRecognition) {
+                    return;
+                }
+
+                const recognition = new SpeechRecognition();
+                recognition.lang = 'zh-CN';
+                recognition.continuous = false;
+                recognition.interimResults = false;
+
+                recognition.onstart = () => {
+                    setIsListening(true);
+                };
+
+                recognition.onresult = (event) => {
+                    const transcript = event.results[0][0].transcript;
+                    const cleanText = transcript.replace(/[^\u4e00-\u9fa5]/g, '');
+                    if (cleanText) {
+                        setVoiceText(cleanText);
+                        speakText(cleanText);
+                    } else {
+                        showToast("没有听清汉字，请再说一遍");
+                    }
+                };
+
+                recognition.onerror = (event) => {
+                    setIsListening(false);
+                    if (event.error === 'not-allowed') {
+                        showToast("请允许浏览器使用麦克风权限");
+                    } else if (event.error === 'network') {
+                        showToast("语音服务连接失败，请检查网络或代理");
+                    } else if (event.error === 'no-speech') {
+                        showToast("没有检测到声音，请靠近麦克风重试");
+                    } else if (event.error !== 'aborted') {
+                        showToast(`语音识别出错: ${event.error}`);
+                    }
+                };
+
+                recognition.onend = () => {
+                    setIsListening(false);
+                };
+
+                recognitionRef.current = recognition;
+
+                return () => {
+                    recognition.abort();
+                };
+            }, []);
+
             const speakText = (t, id = null) => {
                 window.speechSynthesis.cancel();
                 const u = new SpeechSynthesisUtterance(t);
@@ -684,6 +743,22 @@
                 const cleanText = inputValue.replace(/[^\u4e00-\u9fa5]/g, '');
                 if (cleanText) { setVoiceText(cleanText); speakText(cleanText); }
                 setInputValue('');
+            };
+
+            const handleMicClick = () => {
+                if (!recognitionRef.current) {
+                    showToast("当前浏览器不支持语音识别，或请使用 localhost / HTTPS 打开");
+                    return;
+                }
+                if (isListening) {
+                    recognitionRef.current.stop();
+                } else {
+                    try {
+                        recognitionRef.current.start();
+                    } catch (e) {
+                        console.error(e);
+                    }
+                }
             };
 
             const handleZitieExportTrigger = () => {
@@ -1084,7 +1159,7 @@
                                 <div className="flex flex-col items-center space-y-4 pt-10 pb-4 shrink-0">
                                     <div className="relative">
                                         {isListening && <div className="absolute inset-0 bg-red-400 rounded-full pulse-ring"></div>}
-                                        <button onClick={() => isListening ? recognitionRef.current?.stop() : recognitionRef.current?.start()} className={`relative z-10 w-20 h-20 rounded-full flex items-center justify-center shadow-xl transition-all active:scale-90 ${isListening ? 'bg-red-500 text-white' : 'bg-sky-500 text-white hover:bg-sky-600'}`}>
+                                        <button onClick={handleMicClick} className={`relative z-10 w-20 h-20 rounded-full flex items-center justify-center shadow-xl transition-all active:scale-90 ${isListening ? 'bg-red-500 text-white' : 'bg-sky-500 text-white hover:bg-sky-600'}`}>
                                             <Icon name="mic" className="w-10 h-10" />
                                         </button>
                                     </div>
@@ -1137,7 +1212,6 @@
                                             </div>
                                         </div>
 
-                                        {}
                                         <div className="bg-orange-50/55 p-3 rounded-2xl border border-orange-100/60">
                                             <span className="text-orange-700 text-xs font-bold block mb-2 flex items-center gap-1">
                                                 <span>📚 魔法组词加深印象</span>
@@ -1288,3 +1362,5 @@
     </script>
 </body>
 </html>
+
+```
